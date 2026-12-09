@@ -1,14 +1,14 @@
 $schema: recipe-pw-schema.yaml
 services:
 - serviceName: amazon_de
-  description: 'Amazon.de (Entwurf): Rechnungs-PDFs aus einem geöffneten Bestellmenü'
+  description: 'Amazon.de (Pilot): Rechnungs-PDFs aus einem geöffneten Bestellmenü'
   steps:
   - step: 1
     description: Amazon.de-Bestellverlauf öffnen
     methods:
     - method: goto
       arguments:
-      - url: https://www.amazon.de/gp/css/order-history
+      - url: https://www.amazon.de/your-orders/orders
   - step: 2
     description: Auf eine ausgewählte Bestellung mit Rechnungs-PDF warten
     methods:
@@ -35,6 +35,8 @@ services:
               const key = match[1].toLowerCase();
               if (seen.has(key)) continue;
               seen.add(key);
+              link.setAttribute("download", "invoice.pdf");
+              link.removeAttribute("target");
               link.setAttribute("data-bc-amazon-invoice", key);
             }
             if (!seen.size) throw new Error("Keine direkten Rechnungs-PDFs im geöffneten Menü");
@@ -49,5 +51,5 @@ services:
       arguments:
       - key_attribute: data-bc-amazon-invoice
         max_items: 10
-        timeout_ms: 90000
+        timeout_ms: 120000
         event_window_ms: 10000
