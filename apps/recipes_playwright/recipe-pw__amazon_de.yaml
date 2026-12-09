@@ -1,7 +1,7 @@
 $schema: recipe-pw-schema.yaml
 services:
 - serviceName: amazon_de
-  description: 'Amazon.de (Pilot): Rechnungs-PDFs aus einem geöffneten Bestellmenü'
+  description: 'Amazon.de: Rechnungs-PDFs im ausgewählten Bestellzeitraum sammeln'
   steps:
   - step: 1
     description: Amazon.de-Bestellverlauf öffnen
@@ -10,39 +10,167 @@ services:
       arguments:
       - url: https://www.amazon.de/your-orders/orders
   - step: 2
-    description: Auf eine ausgewählte Bestellung mit Rechnungs-PDF warten
+    description: Bestellzeitraum auswählen und den Sammelabruf freigeben
     methods:
     - method: wait_user
       arguments:
-      - prompt: 'Bei Bedarf bei Amazon anmelden, den gewünschten Zeitraum wählen und bei einer Bestellung das Menü „Rechnung“ öffnen. Eine ältere Bestellung lässt sich genauso auswählen.'
+      - prompt: 'Bei Bedarf bei Amazon anmelden. In „Meine Bestellungen“ den gewünschten Zeitraum wählen und auf dessen erster Seite bleiben. Danach den Lauf fortsetzen. Für den ersten Lauf eignen sich die letzten 30 Tage.'
         until:
-          selector: 'a[href*="/documents/download/"][href*="/invoice.pdf"]:visible'
+          selector: '#time-filter:visible'
   - step: 3
-    description: Echte Rechnungslinks derselben Amazon-Domain auswählen
+    description: Bestellseiten lesen und geprüfte Rechnungs-PDFs bereitstellen
     methods:
     - method: evaluate
       arguments:
-      - expression: >-
-          () => {
-            if (location.origin !== "https://www.amazon.de") throw new Error("Unbekannte Amazon-Domain");
-            const seen = new Set();
-            for (const link of document.querySelectorAll("a[href]")) {
-              link.removeAttribute("data-bc-amazon-invoice");
-              if (!link.getClientRects().length || getComputedStyle(link).visibility !== "visible") continue;
-              const url = new URL(link.href, location.href);
-              const match = /^\/documents\/download\/([a-f0-9-]{36})\/invoice\.pdf$/i.exec(url.pathname);
-              if (url.origin !== location.origin || url.username || url.password || !match) continue;
-              const key = match[1].toLowerCase();
-              if (seen.has(key)) continue;
-              seen.add(key);
-              link.setAttribute("download", "invoice.pdf");
-              link.removeAttribute("target");
-              link.setAttribute("data-bc-amazon-invoice", key);
+      - expression: |
+          async () => {
+            const origin = "https://www.amazon.de";
+            const historyPath = "/your-orders/orders";
+            const menuPath = "/your-orders/invoice/popover";
+            const pdfPath = /^\/documents\/download\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\/invoice\.pdf$/i;
+            const maxPages = 12, maxOrders = 120, maxInvoices = 80;
+            const maxPdfBytes = 16 * 1024 * 1024, maxTotalBytes = 96 * 1024 * 1024;
+            if (location.origin !== origin || location.pathname !== historyPath) {
+              throw new Error("Zuerst auf Amazon.de „Meine Bestellungen“ öffnen.");
             }
-            if (!seen.size) throw new Error("Keine direkten Rechnungs-PDFs im geöffneten Menü");
+            const period = document.querySelector("#time-filter")?.value;
+            if (!period) throw new Error("Kein ausgewählter Bestellzeitraum gefunden.");
+            const initialPage = new URL(location.href);
+            if (["startIndex", "page", "pageNumber"].some(key =>
+              initialPage.searchParams.has(key) && !["0", "1"].includes(initialPage.searchParams.get(key)))) {
+              throw new Error("Auf der ersten Bestellseite des Zeitraums beginnen.");
+            }
+            const limit = AbortSignal.timeout(240000);
+            const sameSite = (href, base) => {
+              if (!href) return null;
+              const url = new URL(href, base);
+              if (url.origin !== origin || url.username || url.password) return null;
+              url.hash = "";
+              return url;
+            };
+            const fetchBytes = async (url, maxBytes, mime) => {
+              const signal = AbortSignal.any([limit, AbortSignal.timeout(12000)]);
+              const response = await fetch(url.href, {
+                credentials: "same-origin", redirect: "error", signal
+              });
+              if (!response.ok || !(response.headers.get("content-type") || "").toLowerCase().includes(mime)) {
+                throw new Error("Amazon lieferte nicht den erwarteten Inhalt. Anmeldung und Zeitraum prüfen.");
+              }
+              const size = Number(response.headers.get("content-length"));
+              if (size > maxBytes || !response.body) {
+                throw new Error("Amazon-Datei oder -Seite ist zu groß oder nicht lesbar.");
+              }
+              const chunks = [];
+              const reader = response.body.getReader();
+              let total = 0;
+              try {
+                for (;;) {
+                  const {done, value} = await reader.read();
+                  if (done) break;
+                  total += value.byteLength;
+                  if (total > maxBytes) throw new Error("Größenlimit erreicht. Kürzeren Zeitraum wählen.");
+                  chunks.push(value);
+                }
+              } finally {
+                await reader.cancel().catch(() => {});
+                reader.releaseLock();
+              }
+              return new Blob(chunks, {type: mime});
+            };
+            const htmlAt = async (url) => {
+              const html = await fetchBytes(url, 4 * 1024 * 1024, "text/html");
+              const parsed = document.createElement("template");
+              parsed.innerHTML = await html.text();
+              return parsed.content;
+            };
+            const seenPages = new Set(), seenOrders = new Set(), invoices = new Map();
+            let pageUrl = initialPage, orderPage = document, pages = 0;
+            while (true) {
+              if (seenPages.has(pageUrl.href) || ++pages > maxPages) {
+                throw new Error("Seitennavigation wiederholt sich oder Seitenlimit erreicht. Kürzeren Zeitraum wählen.");
+              }
+              seenPages.add(pageUrl.href);
+              // A template's native select.value reflects its selected option.
+              if (orderPage.querySelector("#time-filter")?.value !== period) {
+                throw new Error("Der gewählte Bestellzeitraum hat sich geändert.");
+              }
+              const links = [...orderPage.querySelectorAll("a[href]")];
+              for (const link of links) {
+                const url = sameSite(link.getAttribute("href"), pageUrl);
+                if (!url || url.pathname !== menuPath) continue;
+                const id = url.searchParams.get("orderId");
+                if (!id || seenOrders.has(id)) continue;
+                seenOrders.add(id);
+                if (seenOrders.size > maxOrders) throw new Error("Bestelllimit erreicht. Kürzeren Zeitraum wählen.");
+                const menu = await htmlAt(url);
+                if (menu.querySelector('form[action*="/ap/signin"], #captchacharacters')) {
+                  throw new Error("Amazon verlangt eine erneute Anmeldung oder Bestätigung.");
+                }
+                const documents = [...menu.querySelectorAll("a[href]")];
+                if (!documents.length) throw new Error("Unbekanntes Rechnungsmenü; Sammlung abgebrochen.");
+                for (const item of documents) {
+                  const doc = sameSite(item.getAttribute("href"), url);
+                  const match = doc && pdfPath.exec(doc.pathname);
+                  if (!match) continue;
+                  const key = match[1].toLowerCase();
+                  if (invoices.has(key)) continue;
+                  invoices.set(key, doc);
+                  if (invoices.size > maxInvoices) throw new Error("PDF-Limit erreicht. Kürzeren Zeitraum wählen.");
+                }
+              }
+              const nextLinks = links.filter(a => {
+                if (a.getAttribute("aria-disabled") === "true" || a.closest(".a-disabled")) return false;
+                return a.getAttribute("rel")?.split(/\s+/).includes("next") ||
+                  /^(weiter|next)(?:\s*[›»→])?$/i.test(a.textContent.trim());
+              });
+              if (!nextLinks.length) break;
+              const next = new Map();
+              for (const link of nextLinks) {
+                const url = sameSite(link.getAttribute("href"), pageUrl);
+                if (!url || url.pathname !== historyPath) {
+                  throw new Error("Unbekannte Amazon-Seitennavigation; Sammlung abgebrochen.");
+                }
+                next.set(url.href, url);
+              }
+              if (next.size !== 1) throw new Error("Mehrdeutige nächste Bestellseite.");
+              pageUrl = next.values().next().value;
+              if (seenPages.has(pageUrl.href) || pages >= maxPages) {
+                throw new Error("Seitennavigation wiederholt sich oder Seitenlimit erreicht. Kürzeren Zeitraum wählen.");
+              }
+              orderPage = await htmlAt(pageUrl);
+            }
+            if (!seenOrders.size || !invoices.size) {
+              throw new Error("Keine direkten Rechnungs-PDFs im gewählten Bestellzeitraum gefunden.");
+            }
+            const panel = document.createElement("section");
+            panel.setAttribute("aria-label", "BillCollector Rechnungsdownloads");
+            const blobs = [];
+            let totalBytes = 0;
+            try {
+              for (const [key, url] of invoices) {
+                const pdf = await fetchBytes(url, Math.min(maxPdfBytes, maxTotalBytes - totalBytes), "application/pdf");
+                if (await pdf.slice(0, 5).text() !== "%PDF-") {
+                  throw new Error("Amazon-Datei ist kein gültiger PDF-Download.");
+                }
+                totalBytes += pdf.size;
+                const blob = URL.createObjectURL(pdf);
+                blobs.push(blob);
+                const link = document.createElement("a");
+                link.href = blob;
+                link.download = "Amazon-Rechnung-" + key + ".pdf";
+                link.textContent = "Rechnung herunterladen";
+                link.setAttribute("data-bc-amazon-invoice", key);
+                panel.append(link, document.createElement("br"));
+              }
+              document.body.prepend(panel);
+              window.addEventListener("pagehide", () => blobs.forEach(url => URL.revokeObjectURL(url)), {once: true});
+            } catch (error) {
+              blobs.forEach(url => URL.revokeObjectURL(url));
+              throw error;
+            }
           }
   - step: 4
-    description: Rechnungs-PDFs für die ausgewählte Bestellung herunterladen
+    description: Alle geprüften Rechnungs-PDFs speichern
     methods:
     - method: locator
       arguments:
@@ -50,6 +178,6 @@ services:
     - method: download_all
       arguments:
       - key_attribute: data-bc-amazon-invoice
-        max_items: 10
-        timeout_ms: 120000
-        event_window_ms: 10000
+        max_items: 80
+        timeout_ms: 600000
+        event_window_ms: 2500

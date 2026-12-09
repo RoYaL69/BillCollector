@@ -1,20 +1,27 @@
-# Amazon.de: Erste Rechnung mit BillCollector laden
+# Amazon.de: Rechnungs-PDFs gesammelt laden
 
-Der Pilot lädt Rechnungs-PDFs aus **einer von dir ausgewählten Bestellung**. Er blättert nicht durch die gesamte Historie und importiert nichts in Paperless. Eine echte Rechnung ließ sich bei Amazon im Browser als PDF speichern; die Download-Funktion von BillCollector hat zwei lokale PDF-Testdateien aus einer Vorschau gespeichert und Duplikate sowie die Bestellübersicht ausgelassen. Ein kompletter BillCollector-Lauf gegen ein Live-Konto steht noch aus.
+Das Rezept sammelt Rechnungs-PDFs über mehrere Seiten des in Amazon gewählten **Bestellzeitraums**. Bestellübersichten, Gutschriften und „Rechnung anfordern“ werden nicht übernommen. Pro Lauf wird dieselbe Dokument-ID nur einmal geladen. Login und Zweitfaktor bleiben manuell. Das Rezept importiert nichts in Paperless.
 
-## 1. Rezept installieren
+## Einrichten
 
-Wenn BillCollector bereits läuft, kopiere [das Rezept](../apps/recipes_playwright/recipe-pw__amazon_de.yaml) in den eingebundenen Rezeptordner. In der Standard-Compose-Konfiguration ist das auf dem Host `apps/recipes/` (im Container `/apps/recipes`). Der Dateiname bleibt `recipe-pw__amazon_de.yaml`. Das Rezept kann dort ohne Image-Neubau verwendet werden. Für eine neue Installation siehe [Quickstart](QUICKSTART.md). Nutze für den ersten Lauf einen Download-Ordner, den Paperless nicht überwacht.
+1. Kopiere [das Rezept](../apps/recipes_playwright/recipe-pw__amazon_de.yaml) in den eingebundenen Rezeptordner (Standard: `apps/recipes/` auf dem Host). Der Dateiname bleibt `recipe-pw__amazon_de.yaml`. Für eine neue Instanz siehe [Quickstart](QUICKSTART.md).
+2. Lege unter **Tasks** den Service `amazon_de` an. Wenn du das Konto `Privat` nennst, heißt der passende Tresoreintrag `amazon_de Privat`. Falls deine Installation den Eintrag voraussetzt, speichere ihn nur im privaten Bitwarden-/Vaultwarden-Tresor. Das Rezept liest keine Logindaten aus der YAML.
+3. Nutze einen Download-Ordner, den Paperless nicht überwacht, und lass den Zeitplan aus. Klicke **Run now**.
 
-## 2. Task anlegen und einmal starten
+## Einen Zeitraum abrufen
 
-1. Lege in **Tasks** einen Task mit dem Service `amazon_de` an. Wenn du das Konto `Privat` nennst, lautet der passende Tresoreintrag `amazon_de Privat`.
-2. Falls der Daemon beim Task-Start den passenden Tresoreintrag voraussetzt, lege ihn in deinem privaten Bitwarden-/Vaultwarden-Tresor an, auf den BillCollector über die interne `bw serve`-API zugreift. Der Pilot befüllt die Amazon-Anmeldung nicht automatisch. **Passwort und Zweitfaktor gehören weder in die YAML-Datei noch in GitHub oder Logs.**
-3. Lass den Zeitplan aus und klicke **Run now**. Beim pausierten Schritt öffne die Live-Ansicht (**noVNC**) im BillCollector. Melde dich dort bei Amazon an, falls nötig, und gib den Einmalcode direkt auf der Amazon-Seite ein.
-4. Öffne in **Meine Bestellungen** bei einer Bestellung des Testmonats **Rechnung**. Sobald ein direkter PDF-Link sichtbar ist und der Lauf fortgesetzt wird, soll das Rezept die Rechnung speichern. Gibt es nur **Bestellübersicht** oder **Rechnung anfordern**, ist das kein PDF-Treffer. Das Rezept fordert keine Rechnung beim Verkäufer an.
+1. Öffne beim pausierten Lauf die BillCollector-Live-Ansicht und melde dich bei Bedarf direkt in Amazon an. Passwort und Einmalcode gehören nicht in GitHub oder Logs.
+2. Wähle in **Meine Bestellungen** den gewünschten Zeitraum (z. B. **letzte 30 Tage** oder ein früheres Jahr). Lass die **erste Seite** geöffnet. Setze den Lauf fort; einzelne Rechnungsmenüs musst du nicht öffnen.
+3. Prüfe die Ergebnisse unter **Downloads**. Auf dem Host ist der Standardordner `apps/Downloads/`. Ein PDF gilt erst nach erfolgreichem Lauf und Prüfung der Datei als abgerufen.
 
-## 3. Ergebnis prüfen
+Der Lauf ist auf 12 Seiten, 120 Bestellungen und 80 PDF-Dateien begrenzt. Ist der Zeitraum zu groß oder sieht die Seite unerwartet aus, bricht das Rezept ab, statt still einen unvollständigen Abruf zu melden. Es lädt nur PDFs herunter, die Amazon im Rechnungsmenü direkt anbietet. Ein erneuter Lauf kann bereits vorhandene Rechnungen erneut anbieten.
 
-Öffne **Downloads** in BillCollector. Im Standard-Setup liegen die Dateien auf dem Host in `apps/Downloads/`. Der Test ist erst erfolgreich, wenn dort ein lesbares Rechnungs-PDF zur ausgewählten Bestellung liegt. Bleibt der Lauf am Rechnungsmenü hängen, prüfe, ob Amazon einen echten PDF-Link anbietet. Wurde nur eine Vorschau geöffnet oder steht der Lauf auf Fehler, ist der Download nicht bestätigt. Lass Zeitplan und Paperless-Anbindung bis zur Bestätigung aus.
+## Teststand
 
-Ältere Bestellungen wählst du über den Zeitraum in **Meine Bestellungen** genauso aus. Ein Sammelabruf über mehrere Bestellungen oder Seiten ist noch nicht Teil dieses Piloten.
+Der lokale Chromium-Test benutzt den echten BillCollector-Downloadschritt und simulierte Amazon-Seiten. Er prüft mehrere Seiten, Duplikate, das Auslassen von Bestellübersichten sowie den Abbruch bei Navigationsschleifen, Fehlerantworten, geändertem Zeitraum und ungültigen PDFs.
+
+```bash
+PYTHONPATH=apps python tests/check_amazon_de_batch.py
+```
+
+Der vollständige Sammelabruf in einem echten Amazon-Konto mit BillCollector ist noch nicht bestätigt.
