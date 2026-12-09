@@ -1,0 +1,53 @@
+$schema: recipe-pw-schema.yaml
+services:
+- serviceName: amazon_de
+  description: 'Amazon.de (Entwurf): Rechnungs-PDFs aus einem geöffneten Bestellmenü'
+  steps:
+  - step: 1
+    description: Amazon.de-Bestellverlauf öffnen
+    methods:
+    - method: goto
+      arguments:
+      - url: https://www.amazon.de/gp/css/order-history
+  - step: 2
+    description: Auf eine ausgewählte Bestellung mit Rechnungs-PDF warten
+    methods:
+    - method: wait_user
+      arguments:
+      - prompt: 'Bei Bedarf bei Amazon anmelden, den gewünschten Zeitraum wählen und bei einer Bestellung das Menü „Rechnung“ öffnen. Eine ältere Bestellung lässt sich genauso auswählen.'
+        until:
+          selector: 'a[href*="/documents/download/"][href*="/invoice.pdf"]:visible'
+  - step: 3
+    description: Echte Rechnungslinks derselben Amazon-Domain auswählen
+    methods:
+    - method: evaluate
+      arguments:
+      - expression: >-
+          () => {
+            if (location.origin !== "https://www.amazon.de") throw new Error("Unbekannte Amazon-Domain");
+            const seen = new Set();
+            for (const link of document.querySelectorAll("a[href]")) {
+              link.removeAttribute("data-bc-amazon-invoice");
+              if (!link.getClientRects().length || getComputedStyle(link).visibility !== "visible") continue;
+              const url = new URL(link.href, location.href);
+              const match = /^\/documents\/download\/([a-f0-9-]{36})\/invoice\.pdf$/i.exec(url.pathname);
+              if (url.origin !== location.origin || url.username || url.password || !match) continue;
+              const key = match[1].toLowerCase();
+              if (seen.has(key)) continue;
+              seen.add(key);
+              link.setAttribute("data-bc-amazon-invoice", key);
+            }
+            if (!seen.size) throw new Error("Keine direkten Rechnungs-PDFs im geöffneten Menü");
+          }
+  - step: 4
+    description: Rechnungs-PDFs für die ausgewählte Bestellung herunterladen
+    methods:
+    - method: locator
+      arguments:
+      - selector: 'a[data-bc-amazon-invoice]:visible'
+    - method: download_all
+      arguments:
+      - key_attribute: data-bc-amazon-invoice
+        max_items: 10
+        timeout_ms: 90000
+        event_window_ms: 10000
