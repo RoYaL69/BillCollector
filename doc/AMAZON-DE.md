@@ -1,6 +1,6 @@
 # Amazon.de: Erste Rechnung mit BillCollector laden
 
-Der Pilot lädt Rechnungs-PDFs aus **einer von dir ausgewählten Bestellung**. Er blättert nicht durch die gesamte Historie und importiert nichts in Paperless. Eine echte Rechnung ließ sich bei Amazon im Browser als PDF speichern; der aktualisierte automatische Download wurde noch nicht mit dem BillCollector-Daemon gegen das Live-Konto bestätigt.
+Der Pilot lädt Rechnungs-PDFs aus **einer von dir ausgewählten Bestellung**. Er blättert nicht durch die gesamte Historie und importiert nichts in Paperless. Eine echte Rechnung ließ sich bei Amazon im Browser als PDF speichern; die Download-Funktion von BillCollector hat zwei lokale PDF-Testdateien aus einer Vorschau gespeichert und Duplikate sowie die Bestellübersicht ausgelassen. Ein kompletter BillCollector-Lauf gegen ein Live-Konto steht noch aus.
 
 ## 1. Rezept installieren
 
